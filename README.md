@@ -3,8 +3,8 @@
 `invoice-ledger` is a pure-domain, append-only invoice ledger for Go. The core
 package has no database, HTTP, or rendering code; the caller supplies order
 facts and storage. A separate `postgres` subpackage adapts the ledger to the
-PostgreSQL schema it was extracted from, and `cmd/ledgerctl` exports the ledger
-to CSV.
+PostgreSQL schema it was extracted from, and `cmd/ledgerctl` exports and
+verifies the ledger.
 
 ## What it is
 
@@ -21,6 +21,8 @@ to CSV.
 - Tracks external turnover entries with idempotent create and void operations.
 - Keeps a versioned monitoring settings singleton.
 - Exports the ledger as deterministic RFC 4180 CSV.
+- Verifies a document set against the ledger invariants and reports every
+  violation.
 
 ## Why
 
@@ -301,22 +303,50 @@ The tests carry a byte-identical copy of the migration. Set
 `INVOICELEDGER_TEST_MIGRATION_SQL` to an authoritative migration path to apply
 that file instead.
 
-## Command line
+## CLI
 
-`cmd/ledgerctl` exports the ledger as CSV from PostgreSQL or from a JSON
-document array in the stable `Document` JSON mapping:
+`cmd/ledgerctl` exports the ledger as CSV and verifies it against the ledger
+invariants. Both commands read PostgreSQL or a JSON document array in the
+stable `Document` JSON mapping:
 
 ```sh
 ledgerctl export-csv -database-url "$DATABASE_URL" -output ledger.csv
 ledgerctl export-csv -input documents.json
+ledgerctl verify -database-url "$DATABASE_URL"
+ledgerctl verify -input documents.json -json
 ```
 
 `-database-url` falls back to `INVOICELEDGER_DATABASE_URL`. Exactly one of
 `-database-url` and `-input` is required; `-input` wins when the environment
-variable is set but the flag is not. `-output` defaults to standard output.
-Exit codes are 0 for success, 1 for a runtime failure and 2 for a usage error.
+variable is set but the flag is not. `-output` defaults to standard output and
+applies to `export-csv` only. `verify` prints one line per finding and a
+summary, or a JSON report with `-json`. Exit codes are 0 for success, 1 for a
+runtime failure or verification findings and 2 for a usage error.
+
+## Verification
+
+`Verify(documents)` checks a document set without a store or a database and
+returns a `VerifyReport`. `Checked` counts the documents and `Findings` lists
+every violation in document order; `VerifyReport.OK` reports whether the
+ledger is clean. Verification is read-only, keeps checking after the first
+finding and emits one finding per failure. Each `VerifyFinding` names the
+invariant `Code`, the document `Number` and a human-readable `Message`.
+
+| Code | Finding |
+| --- | --- |
+| `line-total` | A snapshot line breaks `Quantity * UnitPriceMinor == TotalMinor`, has a negative quantity, has a negative unit price on an invoice or overflows `int64`. |
+| `items-total` | The snapshot line totals do not add up to `ItemsMinor + ShippingMinor`. The snapshot lines include the shipping line. |
+| `document-total` | `ItemsMinor + ShippingMinor - DiscountMinor` differs from `TotalMinor` or overflows `int64`. |
+| `sign` | An invoice total is negative, or a credit-note total is positive. |
+| `credit-link` | A credit note has no original, links a missing or non-invoice document, names another original number or does not negate a positive amount. |
+| `over-credit` | The linked credit notes exceed an original invoice total. An invoice with a negative total is reported as a `sign` finding instead. |
+| `duplicate-number` | Two documents share one number. |
+| `snapshot-drift` | A top-level document field differs from its frozen snapshot value. |
 
 ## Invariants
+
+The service enforces these rules on every mutation; `Verify` reports stored
+documents that break them.
 
 | Invariant | Behavior |
 | --- | --- |

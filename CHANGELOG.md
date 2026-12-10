@@ -3,6 +3,20 @@
 All notable changes to this package are documented in this file. The format
 follows Keep a Changelog, and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Ledger verification: `Verify`, `VerifyReport`, `VerifyFinding` and
+  `VerifyReport.OK` check a document set against the ledger invariants
+  without a store. The checks cover line arithmetic, line sums,
+  reconciliation, sign rules, credit links, over-credit, duplicate numbers
+  and snapshot drift; verification keeps checking after the first finding and
+  emits one finding per failure.
+- `ledgerctl verify` reads the same PostgreSQL or JSON sources as
+  `export-csv`, prints a human-readable report or a `-json` report, and exits
+  1 when findings exist.
+
 ## [0.2.0] - 2026-10-13
 
 ### Added
